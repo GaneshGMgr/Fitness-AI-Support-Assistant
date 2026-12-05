@@ -18,19 +18,21 @@ The original `baseline.py` was left unchanged. `baseline_gemini_adapter.py` adap
 
 Both systems were evaluated against the same 60 dataset messages. The saved end-to-end outputs were compared using `evaluate.py`.
 
-    | Metric | Baseline | Improved |
-    |---|---:|---:|
-    | Provider request attempts | 253 | 60 |
-    | Attempts per message | 4.22 | 1.00 |
-    | Total tokens | 100,045 | 55,324 |
-    | Mean latency | 24.80 s | 5.20 s |
-    | P95 latency | 35.35 s | 12.00 s |
-    | Name extraction F1 | 0.00 | 1.00 |
-    | Phone extraction F1 | 0.00 | 1.00 |
-    | Preferred-branch extraction F1 | 0.00 | 1.00 |
-    | Language match | 68.33% | 93.33% |
-    | Script match | 73.33% | 98.33% |
-    | Evidence-token overlap | 0.477 | 0.627 |
+   
+| Metric | Baseline | Improved |
+| :--- | ---: | ---: |
+| Provider request attempts | 253 | 60 |
+| Attempts per message | 4.22 | 1.00 |
+| Total tokens | 100,045 | 55,324 |
+| Mean latency | 24.80 s | 5.20 s |
+| P95 latency | 35.35 s | 12.00 s |
+| Name extraction F1 | 0.00 | 1.00 |
+| Phone extraction F1 | 0.00 | 1.00 |
+| Preferred-branch extraction F1 | 0.00 | 1.00 |
+| Language match | 68.33% | 93.33% |
+| Script match | 73.33% | 98.33% |
+| Evidence-token overlap | 0.477 | 0.627 |
+
 
 The improved system uses 76.3% fewer provider request attempts and satisfies the assignment's maximum of two attempts per inbound message. Its measured mean and P95 latency were also lower.
 
