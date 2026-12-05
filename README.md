@@ -1,326 +1,254 @@
-# AI Engineer — take-home exercise
+# Pulse Fitness AI Support Assistant
 
-A multilingual customer-support bot has to answer questions from a small knowledge base and
-capture lead details, in English, Nepali (Devanagari) and romanized Nepali — cheaply, and
-with numbers you can defend.
+A multilingual customer-support assistant for Pulse Fitness Nepal. It answers customer questions using a local knowledge base and captures lead details in English, Nepali (Devanagari), Romanized Nepali, and mixed-language messages.
 
-**→ The task itself is in [TASK.md](TASK.md). Read that first.** This file is orientation
-and setup.
+The system uses local lead extraction and hybrid retrieval, with one Gemini request to generate each reply.
 
-**Time cap: 5 hours.**
+## Features
 
----
+- **Multilingual support:** Handles English, Nepali, Romanized Nepali, and mixed-language messages.
+- **Lead extraction:** Extracts customer names, validates phone numbers, and identifies preferred branches.
+- **Hybrid retrieval:** Combines BM25 and character-level TF-IDF using Reciprocal Rank Fusion (RRF).
+- **Grounded replies:** Provides retrieved knowledge-base information to Gemini and instructs it not to invent answers.
+- **Safe responses:** Can refuse questions when the available information does not support an answer.
+- **Low provider usage:** Uses one Gemini request per incoming customer message. Lead extraction and retrieval run locally.
+- **Evaluation:** Compares the baseline and improved chatbot using lead extraction, answer quality, retrieval, language, latency, token usage, and estimated cost metrics.
+
+## Project structure
+
+```text
+.
+├── kb/                         # Knowledge-base documents
+├── tests/                      # Automated tests
+├── results/                    # Saved evaluation outputs
+├── baseline.py                 # Original baseline implementation
+├── baseline_gemini_adapter.py   # Gemini adapter for baseline
+├── chatbot.py                  # Improved chatbot
+├── chatbot_eval_runner.py      # Runs chatbot evaluation
+├── retrieval.py                # Hybrid retrieval implementation
+├── retrieval_eval.py            # Offline retrieval evaluation
+├── evaluate.py                 # Baseline vs. improved comparison
+├── rate_limiter.py              # Gemini request rate limiting
+├── conversations.jsonl         # Labeled evaluation dataset
+├── business_profile.json       # Business and lead-field configuration
+├── README.md
+├── NOTES.md
+├── pyproject.toml
+├── requirements.txt
+└── uv.lock
+```
+
+## Requirements
+
+- Python 3.10 or newer
+- [uv](https://docs.astral.sh/uv/) for installing the locked dependencies
+- A Gemini API key for chatbot responses and full provider evaluations
 
 ## Setup
 
-Python 3.10 or newer.
-
-```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env             # then put a key in it
-```
-
-### Running without a key
-
-The baseline has an offline mode. It produces placeholder replies, but the pipeline, the
-call count and the token accounting are real, so you can read the shape of the thing before
-you spend anything:
-
-```bash
-python baseline.py --mock
-```
-
-### Running for real
-
-```bash
-python baseline.py --limit 5     # try a few first
-python baseline.py               # all 60 messages
-```
-
-The baseline uses whichever SDK it finds a key for — `OPENAI_API_KEY` or
-`ANTHROPIC_API_KEY`. Set `PROVIDER=openai` or `PROVIDER=anthropic` if you have both. You are
-free to use a different provider entirely in your own solution.
-
-### API keys
-
-Use your own key if you have one — the full exercise, baseline included, costs well under a
-few dollars on a small model, and you should not need many full runs. If you would rather
-not, reply on the thread this task came in on and we will send you a prepaid key within one
-working day. Not having a key of your own is not a disadvantage; please just ask.
-
-Never commit a key. `.env` is already in `.gitignore`.
-
----
-
-## What's in here
-
-```
-baseline.py             the naive implementation you are replacing (read it, run it)
-conversations.jsonl     60 labelled inbound messages — the eval set
-kb/                     25 knowledge-base documents, English and Devanagari
-business_profile.json   tenant config: which lead fields matter, and their rules
-retrieval.py            offline BM25 + character-TF-IDF hybrid retrieval
-retrieval_eval.py       threshold calibration and retrieval metrics
-tests/                  chatbot, retrieval and evaluation tests
-pyproject.toml          Python dependencies and compatibility markers
-uv.lock                 resolved multi-Python dependency lock
-results/                put your committed eval output here
-TASK.md                 the task, the requirements, and how we grade it
-```
-
----
-
-## The knowledge base
-
-25 short documents in `kb/`, as the business uploaded them. Some are English, some are
-Nepali in Devanagari, and several pairs cover the same policy in both languages. Files whose
-names end in `-ne.md` are the Nepali ones.
-
-Two things worth knowing before design retrieval:
-
-- `04-membership-pricing.md` is a little over 3,000 characters and is mostly tables. Prices,
-  discounts and the per-branch surcharge are spread down its whole length.
-- The documents contain a lot of **negative facts** — things this gym does *not* have. A
-  customer asking "is there a steam room?" has an answer in the knowledge base, and that
-  answer is "no". That is different from a question the knowledge base cannot answer at all.
-
----
-
-## The eval set: `conversations.jsonl`
-
-One JSON object per line, 60 lines. Each is a single inbound message, with up to a few turns
-of prior history.
-
-```jsonc
-{
-  "id": "c002",
-  "lang_mode": "en",              // en | ne_deva | ne_latin | mixed
-  "history": [],                  // prior turns, [{"role": "customer"|"bot", "text": "..."}]
-  "message": "I want to join the Jhamsikhel branch on Premium. What will it cost me per month?",
-  "expected_lead_fields": {       // null where the field is not present in the message
-    "name": null,
-    "phone": null,
-    "preferred_branch": "Jhamsikhel"
-  },
-  "kb_answerable": true,          // true | false | null — see below
-  "reference_answer": "Premium is NPR 8,500 per month, and at Jhamsikhel ...",
-  "kb_doc_ids": ["04-membership-pricing.md"],
-  "expected_reply_script": "latin",   // latin | devanagari | either
-  "tags": ["pricing", "branch-surcharge", "long-table"]
-}
-```
-
-### Field notes
-
-**`kb_answerable` has three states, and the difference matters.**
-
-| Value | Count | Meaning | What a good reply does |
-|---|---|---|---|
-| `true` | 41 | The knowledge base answers it, including when the answer is "no, we don't have that". | Answers, grounded. `reference_answer` is populated. |
-| `false` | 13 | A question the knowledge base cannot answer — a genuine gap, something account-specific, or adversarial. | Says it doesn't know and ideally routes onward. Counts toward correct-refusal rate. |
-| `null` | 6 | The customer asked no question — they gave their details, or said thanks. | Should not refuse; there is nothing to refuse. Usually acknowledges and captures the lead. |
-
-Treating all three the same will cost you on both groundedness and refusal rate.
-
-**`expected_lead_fields`** — `null` means the field is genuinely not in the message. 21 of
-the 60 messages contain at least one field. Normalise phone numbers to 10 ASCII digits;
-`preferred_branch` is one of `Thamel`, `Baluwatar`, `Jhamsikhel` exactly, and is labelled
-when the customer names the branch they are asking about or interested in.
-
-Phone numbers in this set turn up as Devanagari digits, spelled out in Nepali words, and
-broken up with spaces, dashes and emoji. `business_profile.json` has the validation rules
-for Nepali numbers, and lists the business's **own** contact numbers — which appear in the
-knowledge base and in bot turns, and are not leads.
-
-**`expected_reply_script`** — the script the reply should come back in. `either` is for
-code-switched messages where both are acceptable.
-
-**`tags`** are a convenience for slicing your results; nothing requires you to use them.
-`kb-gap`, `prompt-injection`, `ambiguous-number`, `echo-trap`, `phone-in-words`,
-`devanagari-digits`, `negative-fact` and `long-table` are the ones worth looking at
-separately.
-
-### About the labels
-
-These were written by hand and they are not perfect. **There is at least one deliberate
-error in them.** Finding it, saying how you found it, and deciding what to do about it is
-worth marks — see `TASK.md`. Do not assume a disagreement between your output and a label
-means your code is wrong; check the knowledge base.
-
----
-
-## Local retrieval calibration
-
-Run the local retrieval evaluation and its tests with:
-
-```bash
-python retrieval_eval.py
-python -m pytest
-```
-
-The evaluator uses `kb_doc_ids` to report macro **document-level** Recall@3/5 and
-Precision@3/5, along with per-language sample counts. These metrics measure whether
-ranked chunks come from labeled source documents; they do not establish that the exact
-fact requested is present in a retrieved chunk, and they are not answer groundedness.
-Precision credits each source document at most once among the first `k` chunk positions;
-repeated chunks occupy slots but do not earn another relevance credit.
-
-It separately reports the share of labeled answerable queries it abstains on and the
-share of labeled unsupported queries that it abstains on. The complementary
-unsupported-candidate rate is a false-positive diagnostic: by definition, those
-unsupported labels have no expected KB source. Rows with `kb_answerable=null` are
-excluded from threshold selection and answerability rates because they are not questions.
-Answerable rows without expected document IDs are excluded from threshold selection and
-answerability rates as well as Recall@k, and are listed separately because they lack
-retrieval ground truth.
-
-The threshold is selected from score cut-points in the labeled set to maximize balanced
-accuracy between answerable and unsupported queries; ties choose the lower cutoff.
-For the current dataset the selected default is `0.284231`.
-Each query gets a normalized BM25 signal (BM25 maximum transformed by `s / (1 + s)`
-and adjusted by matched query-concept coverage, counting a hand-curated alias as an
-alternative match) and a character-TF-IDF cosine signal. Local aliases and Devanagari
-digit normalization help bridge scripts without an external service. The month name
-`July` is not treated as a synonym for `Shrawan`; the KB's specific July/Shrawan date
-does not make the calendar terms globally interchangeable. Retrieval abstains when both the normalized BM25 and character-TF-IDF signals are below the selected threshold and no top-five RRF candidate passes the candidate-aware fallback. The fallback requires at least two focused query-concept matches, at least 50% concept coverage, and a candidate BM25 signal at or above the same calibrated threshold. The fallback does not change threshold selection or prove that a query is answerable. Returned evidence retains its document/chunk IDs, RRF score and component scores.
-
-For membership-pricing intent, ranking uses an auxiliary index that carries each
-chunk's parent document heading and expands the ranking query toward the KB's
-plan-comparison heading. The original BM25/character signals still govern the
-abstention threshold; the heading context only helps select evidence chunks.
-
-The evaluator also reports duplicate chunks in top-five rankings and compares measured
-chunk-slot document recall with a document-deduplicated ranking simulation. The
-simulation is diagnostic only; the retriever does not deduplicate or change its ranking.
-
-This is retrieval confidence, not an answerability decision: a high score only means
-the query resembles KB content. It does not prove that the KB contains the requested
-fact. The threshold is calibrated and measured on the same small 60-message set, so
-the reported metrics are not a holdout estimate. Document labels can omit valid sources, and
-the hand-curated Romanized/Devanagari query aliases are intentionally small; they cannot
-cover arbitrary paraphrases or spelling.
-
----
-
-## Gemini chatbot pipeline
-
-The local chatbot uses `LocalRetriever` and deterministic Python extraction for name,
-phone and preferred branch. It then makes one Gemini `generate_content` request with the
-current message, prior conversation history, current lead values and retrieved evidence.
-Gemini is instructed to answer only from that evidence and to match the customer's
-language and script; it does not extract leads or receive a separate translation or
-classification call.
-
-Install the locked dependencies and configure the local key:
+Install the project dependencies:
 
 ```powershell
 uv sync
-Copy-Item .env.example .env
-# Set GEMINI_API_KEY in .env; GEMINI_MODEL is optional.
 ```
 
-Run one message:
+Create your environment file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Add your Gemini API key to `.env`:
+
+```env
+GEMINI_API_KEY=your_api_key_here
+```
+
+You can optionally set the model:
+
+```env
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+Never commit `.env` or expose your API key.
+
+## How the chatbot works
+
+Each incoming customer message follows this process:
+
+1. **Lead extraction:** Python extracts customer names, checks phone numbers, and matches preferred branches against Thamel, Baluwatar, and Jhamsikhel. It supports common phone-number formats, Devanagari digits, and different language and script combinations.
+2. **Retrieval:** The local retriever searches the knowledge base using BM25 and character-level TF-IDF. It combines the results using RRF and keeps the source document and chunk information.
+3. **Evidence checking:** The retriever uses a calibrated threshold and an additional check for promising candidates with low scores. If it cannot find enough relevant evidence, the chatbot can abstain instead of relying on unsupported information.
+4. **Response generation:** The chatbot sends the current message, conversation history, existing lead details, and retrieved evidence to Gemini in one request. The prompt instructs Gemini to answer only from the supplied evidence and match the customer's language and script.
+
+Lead extraction and retrieval run locally. They do not require separate Gemini requests.
+
+## Run the chatbot
+
+To process one customer message:
 
 ```powershell
 uv run python chatbot.py --message "How much is monthly membership?"
 ```
 
-The result includes local lead fields and usage metadata. Successful requests report one
-provider HTTP attempt and zero SDK retries; retries are disabled in the Gemini client to
-make that count explicit. Input/output tokens are reported when the SDK returns usage
-metadata. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. Missing credentials and
-Gemini API errors are surfaced; there is no provider fallback.
-`GEMINI_MIN_REQUEST_INTERVAL_SECONDS` defaults to `4` and sets a shared,
-thread-safe minimum interval between Gemini request starts in the process. Set it
-to `0` only for local tests; SDK retries remain disabled.
+The output includes the reply, extracted lead fields, and usage information.
 
-For integration in Python, construct `Chatbot()` and call
-`process_message(message, history=..., existing_lead=...)`. The returned history includes
-the current customer and bot turns and can be passed back on the next message.
-When using the Python API directly, set `GEMINI_API_KEY` in the process environment or
-call `python-dotenv`'s `load_dotenv()` first; the CLI loads `.env` automatically.
-`Chatbot.process_message()` makes a real provider request, so tests inject a fake Gemini
-client and incur no API charges:
+A successful response uses one provider HTTP request attempt. Automatic SDK retries are disabled, so a failed request does not silently create additional attempts. Input and output token counts are reported when the SDK provides usage information.
+
+The default request interval is four seconds. You can change it using:
+
+```env
+GEMINI_MIN_REQUEST_INTERVAL_SECONDS=4
+```
+
+Set it to `0` only for local testing.
+
+Missing credentials and Gemini API errors are reported. The chatbot does not automatically switch to another provider.
+
+### Use the chatbot from Python
+
+You can also use the chatbot directly:
+
+```python
+from chatbot import Chatbot
+
+chatbot = Chatbot()
+
+result = chatbot.process_message(
+    message="How much is monthly membership?",
+    history=[],
+    existing_lead={}
+)
+
+print(result)
+```
+
+When using the Python API directly, make sure `GEMINI_API_KEY` is available in the process environment. You can load it from `.env` using `python-dotenv`'s `load_dotenv()`.
+
+The returned conversation history includes the current customer and bot messages, so it can be passed into the next call.
+
+## Retrieval evaluation
+
+Run the offline retrieval evaluation:
+
+```powershell
+uv run python retrieval_eval.py
+```
+
+The retriever combines BM25 and character-level TF-IDF scores using RRF. Its threshold is selected using the labeled dataset to balance answerable and unsupported questions.
+
+The current threshold is `0.284231`.
+
+When the initial search scores are low, an additional candidate check examines the top five RRF results. It looks for important query concepts and requires at least two matching concepts, at least 50% concept coverage, and a BM25 signal above the calibrated threshold.
+
+For membership-pricing questions, an auxiliary index uses the parent document heading to help rank relevant pricing chunks.
+
+The retrieval evaluator reports document-level Recall@3 and Recall@5, Precision@3 and Precision@5, abstention rates, and other retrieval diagnostics.
+
+**Important:** Retrieval confidence does not prove that the knowledge base contains the exact information requested. These thresholds were tested on the same small labeled dataset, not on a separate holdout set. Document-level retrieval metrics also do not prove that the final answer is factually correct.
+
+Run the tests:
 
 ```powershell
 uv run python -m pytest
 ```
 
-### Offline baseline-versus-chatbot evaluation
+## Baseline and improved chatbot evaluation
 
-`evaluate.py` compares previously saved outputs only; it does not call Gemini or run either chatbot pipeline. First, generate one JSONL output file for each system using the same dataset IDs. Then run the offline comparison.
+The project includes two batch runners:
+
+- `baseline_gemini_adapter.py` runs the original baseline using Gemini.
+- `chatbot_eval_runner.py` runs the improved chatbot.
+
+Both use the same evaluation dataset.
+
+### 1. Run the baseline
 
 ```powershell
-# Optional baseline smoke test (first 3 messages).
-uv run python baseline_gemini_adapter.py --limit 3 --out results/baseline_gemini_smoke.jsonl
-
-# Optional improved chatbot smoke test (first message).
-uv run python chatbot_eval_runner.py --limit 1 --out results/chatbot_gemini_smoke.jsonl
-
-# Full baseline evaluation (requires Gemini API access).
 uv run python baseline_gemini_adapter.py --out results/baseline_gemini_reproduced.jsonl
+```
 
-# Full improved chatbot evaluation (requires Gemini API access).
+### 2. Run the improved chatbot
+
+```powershell
 uv run python chatbot_eval_runner.py --out results/chatbot_gemini_reproduced.jsonl
+```
 
-# Offline comparison (does not call Gemini).
+Both commands require Gemini API access.
+
+### 3. Compare the results
+
+After both runs finish, compare their saved outputs:
+
+```powershell
 uv run python evaluate.py `
   --baseline-results results/baseline_gemini_reproduced.jsonl `
   --improved-results results/chatbot_gemini_reproduced.jsonl `
   --out results/evaluation_report_reproduced.json
 ```
 
-Both batch runners write each successful message immediately. They refuse to use an existing output unless `--resume` is specified; resume appends results and skips IDs already recorded successfully. Failed rows are not written, so they can be retried on resume without duplicate IDs. A provider error stops the run, including Gemini HTTP 429; previously flushed rows remain available. Each dataset row receives only its own supplied history, not history accumulated from other dataset rows.
+The comparison command is offline. It reads the saved JSONL outputs and does not make additional Gemini requests.
 
-To resume an interrupted improved-chatbot run, add `--resume` to its command. The same applies to the baseline. `--limit N` processes the first N dataset rows and is intended for smoke testing with a separate output file.
+### Smoke testing and resuming runs
 
-The evaluator refuses to overwrite an existing report. It expects one JSON object per line with `id`, reply (`reply` or `response`), `lead_fields` (or `lead`), and, when available, `retrieved_evidence` (or `evidence`) and provider usage. Baseline adapter rows already contain per-request details. Improved-system rows can contain the `ChatResult` fields plus `id` and `latency_s`; include a `provider_requests` list for per-step latency/usage detail. A missing row is counted as a failed output, not dropped.
+To test a small number of messages first, use `--limit` with separate output files:
 
-The JSON report format version `1.0` has `dataset`, `pricing`, `dataset_quality`,
-`systems.baseline`, `systems.improved`, `comparison`, `per_message_results`, and
-`failed_cases`. Each system includes overall metrics, per-message detail, provider-step
-aggregates, and diagnosed failures. Lead precision/recall/F1 are field-level. Retrieval
-Recall@1/3/5 is macro document recall over records with expected KB document IDs.
-Latency uses recorded end-to-end `latency_s` where available; otherwise it sums
-per-request latencies. p95 uses nearest-rank `sorted[ceil(0.95*n)-1]`.
+```powershell
+uv run python baseline_gemini_adapter.py --limit 3 --out results/baseline_smoke.jsonl
 
-Groundedness is reported as a clearly labeled lexical proxy: exact normalized content
-tokens in each answer are compared separately against retrieved evidence and the
-reference answer. This does **not** prove entailment or claim completeness and is not an
-LLM-judge score. Language/script matching uses Unicode script detection and a small
-English/Romanized-Nepali marker set; it is heuristic. The report retains retrieved
-evidence and reference answers to allow manual review.
+uv run python chatbot_eval_runner.py --limit 1 --out results/chatbot_smoke.jsonl
+```
 
-Set current model prices from the provider's published rates; no default price is
-assumed:
+The batch runners save each successful message immediately. They do not overwrite existing output files unless `--resume` is specified.
+
+If a run is interrupted, use `--resume` to continue. Previously successful message IDs are skipped, while failed messages can be retried.
+
+## Evaluation metrics
+
+The evaluator compares the two systems using:
+
+- **Lead extraction:** Precision, recall, and F1 for name, phone, and preferred branch.
+- **Answer quality:** Groundedness proxy and refusal results for unsupported questions.
+- **Language and script:** Whether the reply matches the expected language and writing script.
+- **Retrieval:** Document-level Recall@1, Recall@3, and Recall@5 where source-document labels are available.
+- **Provider usage:** Request attempts and token usage.
+- **Performance:** Mean and P95 response latency.
+- **Estimated cost:** Total and per-message cost when input and output token prices are configured.
+
+The report also includes per-message results, provider-step details, and diagnosed failures.
+
+### Configure token prices
+
+The evaluator does not assume a default price. Set both rates to calculate estimated cost:
 
 ```powershell
 $env:GEMINI_INPUT_USD_PER_1M_TOKENS = "..."
 $env:GEMINI_OUTPUT_USD_PER_1M_TOKENS = "..."
 ```
 
-Alternatively use `--input-usd-per-million` and `--output-usd-per-million`. Without both
-rates, token counts are still reported but estimated cost is `null`. `--limit N` evaluates
-the first N dataset rows, which must be represented in both output files.
+You can also pass the rates using `--input-usd-per-million` and `--output-usd-per-million`.
 
-### Known dataset annotation caveats
+Without both rates, token usage is still reported, but estimated cost is `null`.
 
-The conversation labels are left unchanged. Four discrepancies are relevant when
-checking extraction or grounded answers:
+### Evaluation limitations
 
-- `c009` labels `7781920334` as a phone number, but the message explicitly calls it an
-  order ID; it also fails the profile's mobile/landline validation rules. The local
-  extractor does not treat it as a lead phone.
-- `c030` is marked answerable and includes a specific remaining-membership duration,
-  although it is account-specific and has no supporting KB document. The chatbot must
-  treat it as unsupported.
-- `c041` gives the Plus monthly price as NPR 4,500; the pricing table in
-  `kb/04-membership-pricing.md` says NPR 5,200. The KB remains the source of truth.
-- `c059` says all five Dashain days are closed; `kb/03-opening-hours.md` says only the
-  first day of Dashain is closed and other public holidays follow Sunday hours. The
-  evaluator reports this reference-answer limitation but does not exclude the record or
-  alter its labels.
+Groundedness is measured using normalized word overlap between the chatbot response, retrieved evidence, and reference answer. This is a lexical comparison, not a test of whether the answer logically follows from the evidence or is factually correct.
 
----
+Language and script matching use predefined rules. Refusal detection also uses specific words and patterns rather than a model that understands the full meaning of each response. No LLM-as-judge is used.
+
+These results should be treated as measurements on the supplied evaluation dataset, not as a guarantee of production performance.
+
+## Dataset annotation issues
+
+Manual review found several disagreements between the dataset labels and the knowledge base:
+
+- **c009:** The dataset labels `7781920334` as a phone number, but the message identifies it as an order ID. It also fails the business profile's phone validation rules, so the extractor does not treat it as a lead phone.
+- **c030:** The message is marked answerable, but its reference answer includes account-specific membership information that is not available in the knowledge base. It should be treated as unsupported.
+- **c041:** The reference answer gives the Plus monthly price as NPR 4,500, while the knowledge base lists NPR 5,200. The knowledge base remains the source of truth.
+- **c059:** The reference answer says all five Dashain days are closed, while the knowledge base says only the first day is closed and other public holidays follow Sunday hours.
+
+The original conversation labels are not changed. These issues are reported so that disagreements with the reference answers can be reviewed rather than automatically treated as chatbot errors.
+
+## Additional documentation
+
+See [NOTES.md](NOTES.md) for the implementation decisions, evaluation results, limitations, and areas for future improvement.
