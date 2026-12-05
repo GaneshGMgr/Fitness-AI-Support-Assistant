@@ -7,3 +7,4 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 *.egg-info/
+TASK.md
