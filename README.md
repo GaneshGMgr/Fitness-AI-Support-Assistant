@@ -324,29 +324,3 @@ checking extraction or grounded answers:
   alter its labels.
 
 ---
-
-
-Our implemented architecture
-Customer message
-
-English / Nepali / Romanized Nepali
-===================================
-
-Input processing and lead extraction
-
-Name, phone number, preferred branch
-===================================
-
-Hybrid knowledge retrieval
-
-BM25 + character TF-IDF + Reciprocal Rank Fusion
-===================================
-
-Gemini response generation
-
-One provider request, grounded in retrieved information
-===================================
-
-Final customer response
-
-Answer, clarification or appropriate refusal
