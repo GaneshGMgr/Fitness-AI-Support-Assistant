@@ -4,10 +4,13 @@
 
 The improved chatbot uses a lightweight, single-request architecture to keep provider usage within the assignment's limit.
 
-- **Lead extraction:** Deterministic local extraction captures customer names, validates phone numbers, and normalizes `preferred_branch` against the tenant's three allowed branches: Thamel, Baluwatar, and Jhamsikhel. It handles English, Romanized Nepali, Devanagari, mixed scripts, and common phone-number formatting.
-- **Retrieval:** A local retriever combines BM25 and character-level TF-IDF signals, reciprocal-rank fusion (RRF), and source document/chunk IDs. It uses a calibrated threshold and a candidate-aware fallback for relevant low-signal queries. Retrieval can abstain rather than supply unsupported information.
-- **Response generation:** One Gemini request generates a response using the retrieved knowledge-base evidence and conversation context. The prompt instructs the model to answer only from supplied evidence and to acknowledge unavailable information.
-- **Provider usage:** SDK retries are disabled. The improved pipeline makes one configured provider request attempt per inbound message. Indexing is local and is not counted as an inbound-message request.
+- **Lead extraction:** The system extracts customer names, checks phone numbers, and matches `preferred_branch` to one of the tenant's three allowed branches: Thamel, Baluwatar, and Jhamsikhel. It supports English, Romanized Nepali, Devanagari, mixed languages and scripts, and common phone-number formats.
+
+- **Retrieval:** The system searches the local knowledge base using BM25 and character-level TF-IDF. It combines their results using reciprocal-rank fusion (RRF) and keeps track of the source document and chunk IDs. It uses a tested threshold and an extra check for relevant results that receive low scores. If it cannot find enough relevant evidence, it can refuse to answer rather than provide unsupported information.
+
+- **Response generation:** The system uses one Gemini request to generate each response. It provides the retrieved knowledge-base information and conversation context to the model. The prompt tells the model to answer only from the provided information and to say when an answer is not available.
+
+- **Provider usage:** The chatbot sends one request to Gemini to generate a reply for each incoming customer message. Automatic retries are disabled, so the SDK does not automatically send another request if the first one fails. The knowledge base is processed and indexed locally, without calling Gemini, so this work does not count towards the provider request limit.
 
 The original `baseline.py` was left unchanged. `baseline_gemini_adapter.py` adapts its provider interface for the same Gemini model used by the improved chatbot.
 
@@ -15,54 +18,54 @@ The original `baseline.py` was left unchanged. `baseline_gemini_adapter.py` adap
 
 Both systems were evaluated against the same 60 dataset messages. The saved end-to-end outputs were compared using `evaluate.py`.
 
-| Metric | Baseline | Improved |
-|---|---:|---:|
-| Provider request attempts | 253 | 60 |
-| Attempts per message | 4.22 | 1.00 |
-| Total tokens | 100,045 | 55,324 |
-| Mean latency | 24.80 s | 5.20 s |
-| P95 latency | 35.35 s | 12.00 s |
-| Name extraction F1 | 0.00 | 1.00 |
-| Phone extraction F1 | 0.00 | 1.00 |
-| Preferred-branch extraction F1 | 0.00 | 1.00 |
-| Language match | 68.33% | 93.33% |
-| Script match | 73.33% | 98.33% |
-| Evidence-token overlap | 0.477 | 0.627 |
+    | Metric | Baseline | Improved |
+    |---|---:|---:|
+    | Provider request attempts | 253 | 60 |
+    | Attempts per message | 4.22 | 1.00 |
+    | Total tokens | 100,045 | 55,324 |
+    | Mean latency | 24.80 s | 5.20 s |
+    | P95 latency | 35.35 s | 12.00 s |
+    | Name extraction F1 | 0.00 | 1.00 |
+    | Phone extraction F1 | 0.00 | 1.00 |
+    | Preferred-branch extraction F1 | 0.00 | 1.00 |
+    | Language match | 68.33% | 93.33% |
+    | Script match | 73.33% | 98.33% |
+    | Evidence-token overlap | 0.477 | 0.627 |
 
 The improved system uses 76.3% fewer provider request attempts and satisfies the assignment's maximum of two attempts per inbound message. Its measured mean and P95 latency were also lower.
 
-Estimated cost was **$0.0649 for the baseline** and **$0.0242 for the improved system**, approximately 62.6% lower. This estimate uses $0.30 per million input tokens and $2.50 per million output tokens. It is an illustrative paid-tier estimate, not a claim about actual free-tier billing.
+The estimated cost was $0.0649 for the baseline and $0.0242 for the improved system, which is approximately 62.6% lower. The calculation uses rates of $0.30 per million input tokens and $2.50 per million output tokens. These are example rates for a paid plan, not actual charges from the free tier.
 
-The lead-field scores are from the corrected saved evaluation output. The Devanagari branch-extraction correction for message `c035` was applied offline to its deterministic lead fields; no additional Gemini request was made.
+The lead extraction scores are based on the corrected evaluation results. For message c035, the branch extracted from Devanagari text was corrected directly in the saved results. This was a local correction and did not require another Gemini request.
 
 ## 3. Retrieval evaluation
 
-The separate offline retrieval evaluation uses the 60 labeled messages. The final candidate-aware retriever achieved:
+The retrieval system was tested separately using the 60 labeled messages. The latest version of the retriever, which also checks promising search results with low scores, achieved:
 
 - Document Recall@3: **75.8%**
 - Document Recall@5: **76.7%**
-- False-abstention rate on answerable retrieval examples: **2.5%** (1 of 40)
-- Abstention on unsupported questions: **84.6%** (11 of 13)
+- False-abstention rate on answerable questions: **2.5%** (1 out of 40)
+- Abstention rate on unsupported questions: **84.6%** (11 out of 13)
 
-Recall is measured against labeled source-document IDs, not individual facts. The candidate-aware fallback considers focused query-concept matches among the top-five RRF candidates. It does not prove that a question is answerable.
+Recall is calculated using the labeled source-document IDs, not individual facts. When the initial search scores are low, the system checks the top five RRF results for matches with important concepts in the question. This extra check helps find relevant documents, but it does not guarantee that the question can be answered from the knowledge base.
 
-These retrieval figures come from the latest offline retriever evaluation. The saved end-to-end chatbot comparison predates the latest candidate-aware retrieval change; the full 60-message Gemini run was not repeated after that change.
+These results are from the latest offline retrieval test. However, the saved comparison between the baseline and improved chatbot was run before the latest retrieval change. The full test with all 60 messages was not repeated with Gemini after this change.
 
 ## 4. Evaluation methodology and limitations
 
-The evaluator aligns outputs by dataset record ID and reports lead-field precision/recall/F1, answerability and refusal diagnostics, language/script matching, token usage, request attempts, latency, and estimated cost.
+The evaluator matches the chatbot outputs using each message's dataset ID. It reports lead-field precision, recall and F1 scores, answerability and refusal results, language and script matching, token usage, provider request attempts, latency, and estimated cost.
 
-Groundedness is measured using normalized content-token overlap with retrieved evidence and reference answers. This is a lexical proxy, not an entailment test or proof of factual correctness. Language and script matching use deterministic heuristics. Refusal classification also uses phrase and pattern matching; it is not a semantic model judge. No model-as-judge evaluation was used.
+Groundedness is measured by checking how much the words in the chatbot's answer overlap with the retrieved evidence and reference answer. This is a word-based comparison, not a test of whether the answer actually follows from the evidence or is factually correct. Language and script matching are checked using predefined rules. Refusals are also identified using specific words and patterns rather than a model that understands the meaning of each response. No model-as-judge evaluation was used.
 
-Manual inspection found dataset inconsistencies:
+A manual review found some inconsistencies in the dataset:
 
-- `c030` is labeled answerable and has a reference answer containing account-specific membership information, but that information is absent from the supplied knowledge base. It should be treated as unsupported.
-- `c041` has a reference price that conflicts with the knowledge base's Plus plan price.
-- `c059` has a reference claiming all five Dashain days are closed, while the knowledge base specifies that only the first day is closed.
+- `c030` is marked as answerable, and its reference answer includes membership information specific to a customer account. However, this information is not available in the supplied knowledge base, so the question should be treated as unsupported.
+- `c041` has a reference price that does not match the Plus plan price in the knowledge base.
+- `c059` has a reference answer saying that all five Dashain days are closed, while the knowledge base says that only the first day is closed.
 
-Manual inspection also identified answerable questions `c016` and `c039` that the saved improved chatbot run refused because relevant evidence was not retrieved. The latest candidate-aware retrieval change was tested offline and recovers their expected source documents, but its effect on generated answers has not been verified with another Gemini run.
+The manual review also found two answerable questions, `c016` and `c039`, that the improved chatbot refused to answer because it did not retrieve the relevant information. The latest retrieval update was tested separately and successfully found the expected source documents for both questions. However, we have not run the chatbot with Gemini again to check whether this improves the final answers.
 
-The threshold and fallback were evaluated on the supplied small labeled dataset, not an independent holdout set. Results should therefore be treated as take-home benchmark measurements rather than production guarantees.
+The retrieval threshold and fallback were tested using the supplied small labeled dataset, not a separate set of test data. Therefore, these results show how the system performed on this take-home dataset and should not be treated as a guarantee of production performance.
 
 ## 5. Reproduction
 
@@ -81,7 +84,7 @@ uv run python retrieval_eval.py
 Run the offline baseline-versus-improved comparison using the saved outputs:
 
 ```powershell
-uv run python evaluate.py --dataset conversations.jsonl --baseline-results results\baseline_gemini_eval.jsonl --improved-results results\chatbot_gemini_eval_after_branch_fix.jsonl --out results\evaluation_report_reproduced.json --input-usd-per-million 0.30 --output-usd-per-million 2.50
+uv run python evaluate.py --dataset conversations.jsonl --baseline-results results\baseline_gemini_eval.jsonl --improved-results results\chatbot_gemini_eval.jsonl --out results\evaluation_report_reproduced.json --input-usd-per-million 0.30 --output-usd-per-million 2.50
 ```
 
 The comparison command reads saved outputs and does not call Gemini. Reproducing the chatbot outputs requires a configured Gemini API key and running the respective batch runners.
