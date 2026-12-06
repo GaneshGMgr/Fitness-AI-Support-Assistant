@@ -8,7 +8,7 @@ The system uses local lead extraction and hybrid retrieval, with one Gemini API 
 
 ## AI Tool Disclosure
 
-AI tools, including ChatGPT, Gemini, Claude, and GitHub Copilot, were used during development to assist with code suggestions, debugging, documentation, and reviewing implementation choices. The developer reviewed the implementation, tests, evaluation results, and final technical decisions.
+AI tools, including ChatGPT, Gemini, and Claude, were used during development to assist with code suggestions, debugging, documentation, and reviewing implementation choices. The developer reviewed the implementation, tests, evaluation results, and final technical decisions.
 
 ## Features
 
