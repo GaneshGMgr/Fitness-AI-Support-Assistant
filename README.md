@@ -2,7 +2,13 @@
 
 A multilingual customer-support assistant for Pulse Fitness Nepal. It answers customer questions using a local knowledge base and captures lead details in English, Nepali (Devanagari), Romanized Nepali, and mixed-language messages.
 
-The system uses local lead extraction and hybrid retrieval, with one Gemini request to generate each reply.
+The system uses local lead extraction and hybrid retrieval, with one Gemini API request per inbound message to generate the reply.
+
+**Before reviewing:** Please read [`NOTES.md`](NOTES.md) for the main design decisions, evaluation results, limitations, and what I would improve with more time.
+
+## AI Tool Disclosure
+
+AI tools, including ChatGPT, Gemini, Claude, and GitHub Copilot, were used during development to assist with code suggestions, debugging, documentation, and reviewing implementation choices. The developer reviewed the implementation, tests, evaluation results, and final technical decisions.
 
 ## Features
 
@@ -18,24 +24,29 @@ The system uses local lead extraction and hybrid retrieval, with one Gemini requ
 
 ```text
 .
-├── kb/                         # Knowledge-base documents
-├── tests/                      # Automated tests
-├── results/                    # Saved evaluation outputs
+├── kb/                         # Knowledge-base documents used for grounded answers
+├── tests/                      # Automated tests for chatbot, retrieval, and API
+├── results/                    # Saved baseline and improved evaluation outputs
+├── static/                     # Frontend HTML, CSS, and JavaScript files
+├── scripts/                    # Frontend asset/vendor scripts
 ├── baseline.py                 # Original baseline implementation
-├── baseline_gemini_adapter.py   # Gemini adapter for baseline
-├── chatbot.py                  # Improved chatbot
-├── chatbot_eval_runner.py      # Runs chatbot evaluation
-├── retrieval.py                # Hybrid retrieval implementation
+├── baseline_gemini_adapter.py  # Gemini adapter for baseline evaluation
+├── chatbot.py                  # Improved multilingual chatbot
+├── chatbot_eval_runner.py      # Runs improved chatbot evaluation
+├── retrieval.py                # Hybrid BM25 and character TF-IDF retrieval
 ├── retrieval_eval.py            # Offline retrieval evaluation
-├── evaluate.py                 # Baseline vs. improved comparison
-├── rate_limiter.py              # Gemini request rate limiting
+├── evaluate.py                 # Compares baseline and improved results
+├── rate_limiter.py              # Controls Gemini request frequency
+├── api.py                       # FastAPI backend for the optional web chat
 ├── conversations.jsonl         # Labeled evaluation dataset
-├── business_profile.json       # Business and lead-field configuration
-├── README.md
-├── NOTES.md
-├── pyproject.toml
-├── requirements.txt
-└── uv.lock
+├── business_profile.json       # Business details and lead-field configuration
+├── README.md                   # Setup and usage instructions
+├── NOTES.md                    # Design decisions, evaluation, and limitations
+├── pyproject.toml               # Project metadata and dependencies
+├── requirements.txt             # Python dependencies
+├── uv.lock                      # Locked dependency versions
+├── package.json                 # Frontend package configuration
+└── package-lock.json            # Locked frontend dependencies
 ```
 
 ## Requirements
@@ -139,13 +150,13 @@ The retriever combines BM25 and character-level TF-IDF scores using RRF. Its thr
 
 The current threshold is `0.284231`.
 
-When the initial search scores are low, an additional candidate check examines the top five RRF results. It looks for important query concepts and requires at least two matching concepts, at least 50% concept coverage, and a BM25 signal above the calibrated threshold.
+When the initial search scores are low, an additional candidate check examines the top five RRF results. A candidate needs at least two matching concepts and at least 50% concept coverage; its normalized BM25 score multiplied by that coverage is then compared with the calibrated threshold.
 
-For membership-pricing questions, an auxiliary index uses the parent document heading to help rank relevant pricing chunks.
+The ranking index combines each document title with its chunk text. For membership-pricing queries, it adds `plan` and `comparison` ranking terms. This is separate from query aliases such as the Nepali alias `महिनाको` → `महिना`.
 
 The retrieval evaluator reports document-level Recall@3 and Recall@5, Precision@3 and Precision@5, abstention rates, and other retrieval diagnostics.
 
-**Important:** Retrieval confidence does not prove that the knowledge base contains the exact information requested. These thresholds were tested on the same small labeled dataset, not on a separate holdout set. Document-level retrieval metrics also do not prove that the final answer is factually correct.
+The threshold was selected using the supplied labeled dataset, not a separate holdout set. See [NOTES.md](NOTES.md) for evaluation limitations.
 
 Run the tests:
 
@@ -155,43 +166,38 @@ uv run python -m pytest
 
 ## Baseline and improved chatbot evaluation
 
-The project includes two batch runners:
+There is no single command that runs both chatbot evaluations and compares their results. The current workflow uses two provider-backed batch runs followed by the offline comparison; this does not meet the take-home's one-command evaluation-harness requirement. `retrieval_eval.py` runs retrieval evaluation only.
 
-- `baseline_gemini_adapter.py` runs the original baseline using Gemini.
-- `chatbot_eval_runner.py` runs the improved chatbot.
+The committed chatbot comparison predates the latest retrieval change and has not been rerun with Gemini since that change. Its results do not measure the latest retrieval code.
 
-Both use the same evaluation dataset.
+Committed evaluation inputs:
 
-### 1. Run the baseline
+- `results/baseline_gemini_eval.jsonl`
+- `results/chatbot_gemini_eval.jsonl`
+- `results/evaluation_report_reproduced.json` (saved comparison report)
 
-```powershell
-uv run python baseline_gemini_adapter.py --out results/baseline_gemini_reproduced.jsonl
-```
-
-### 2. Run the improved chatbot
+To run fresh evaluations, use new output filenames because the runners do not overwrite existing files:
 
 ```powershell
-uv run python chatbot_eval_runner.py --out results/chatbot_gemini_reproduced.jsonl
+uv run python baseline_gemini_adapter.py --out results/baseline_gemini_rerun.jsonl
+uv run python chatbot_eval_runner.py --out results/chatbot_gemini_rerun.jsonl
 ```
 
-Both commands require Gemini API access.
+Both batch commands require Gemini API access and use the same evaluation dataset.
 
-### 3. Compare the results
-
-After both runs finish, compare their saved outputs:
-
+Compare the currently committed outputs offline:
 ```powershell
 uv run python evaluate.py `
-  --baseline-results results/baseline_gemini_reproduced.jsonl `
-  --improved-results results/chatbot_gemini_reproduced.jsonl `
-  --out results/evaluation_report_reproduced.json
+  --baseline-results results/baseline_gemini_eval.jsonl `
+  --improved-results results/chatbot_gemini_eval.jsonl `
+  --out results/evaluation_report_offline.json
 ```
 
-The comparison command is offline. It reads the saved JSONL outputs and does not make additional Gemini requests.
+This command does not make Gemini requests and writes to a new report path rather than overwriting the committed report. To compare fresh runs, pass their output paths to `evaluate.py` and choose another unused report filename.
 
 ### Smoke testing and resuming runs
 
-To test a small number of messages first, use `--limit` with separate output files:
+To test a small number of messages first, use `--limit` with new output files:
 
 ```powershell
 uv run python baseline_gemini_adapter.py --limit 3 --out results/baseline_smoke.jsonl
@@ -203,19 +209,9 @@ The batch runners save each successful message immediately. They do not overwrit
 
 If a run is interrupted, use `--resume` to continue. Previously successful message IDs are skipped, while failed messages can be retried.
 
-## Evaluation metrics
+## Metrics and cost
 
-The evaluator compares the two systems using:
-
-- **Lead extraction:** Precision, recall, and F1 for name, phone, and preferred branch.
-- **Answer quality:** Groundedness proxy and refusal results for unsupported questions.
-- **Language and script:** Whether the reply matches the expected language and writing script.
-- **Retrieval:** Document-level Recall@1, Recall@3, and Recall@5 where source-document labels are available.
-- **Provider usage:** Request attempts and token usage.
-- **Performance:** Mean and P95 response latency.
-- **Estimated cost:** Total and per-message cost when input and output token prices are configured.
-
-The report also includes per-message results, provider-step details, and diagnosed failures.
+The evaluator reports per-field lead precision, recall, and F1; groundedness and refusal metrics; language and script matching; retrieval recall; provider usage; latency; and estimated cost. See [NOTES.md](NOTES.md) for the detailed methodology, limitations, and dataset-label disagreements.
 
 ### Configure token prices
 
@@ -230,25 +226,29 @@ You can also pass the rates using `--input-usd-per-million` and `--output-usd-pe
 
 Without both rates, token usage is still reported, but estimated cost is `null`.
 
-### Evaluation limitations
+## Optional web chat prototype
 
-Groundedness is measured using normalized word overlap between the chatbot response, retrieved evidence, and reference answer. This is a lexical comparison, not a test of whether the answer logically follows from the evidence or is factually correct.
+The take-home does not require a UI or server. The optional prototype files are present in the local working tree but are not tracked as part of the take-home files. If those local files are available, start the app with:
 
-Language and script matching use predefined rules. Refusal detection also uses specific words and patterns rather than a model that understands the full meaning of each response. No LLM-as-judge is used.
+```powershell
+uv run uvicorn api:app --reload
+```
 
-These results should be treated as measurements on the supplied evaluation dataset, not as a guarantee of production performance.
+Open `http://127.0.0.1:8000`. The browser sends each message to the FastAPI
+backend, which calls the existing `Chatbot` class. Conversation history and
+captured lead fields stay in the current browser tab and are sent with each
+turn; they are not saved to a database. Keep `GEMINI_API_KEY` in the backend
+environment or `.env` file. It is never sent to the browser.
 
-## Dataset annotation issues
+The chatbot tests use test doubles and do not call Gemini. Run them with:
 
-Manual review found several disagreements between the dataset labels and the knowledge base:
+```powershell
+uv run python -m pytest -q
+```
 
-- **c009:** The dataset labels `7781920334` as a phone number, but the message identifies it as an order ID. It also fails the business profile's phone validation rules, so the extractor does not treat it as a lead phone.
-- **c030:** The message is marked answerable, but its reference answer includes account-specific membership information that is not available in the knowledge base. It should be treated as unsupported.
-- **c041:** The reference answer gives the Plus monthly price as NPR 4,500, while the knowledge base lists NPR 5,200. The knowledge base remains the source of truth.
-- **c059:** The reference answer says all five Dashain days are closed, while the knowledge base says only the first day is closed and other public holidays follow Sunday hours.
-
-The original conversation labels are not changed. These issues are reported so that disagreements with the reference answers can be reviewed rather than automatically treated as chatbot errors.
-
-## Additional documentation
-
-See [NOTES.md](NOTES.md) for the implementation decisions, evaluation results, limitations, and areas for future improvement.
+The layout adapts for phone, tablet, and desktop widths. The chat also supports
+quick prompts, typing feedback, lead capture display, and retryable errors.
+Assistant Markdown is rendered with `markdown-it` and sanitized with DOMPurify
+before insertion. Its browser bundles are served locally. In the local
+prototype workspace, refresh them with `npm ci` followed by `npm run vendor`;
+these commands are not available in a clean take-home checkout.

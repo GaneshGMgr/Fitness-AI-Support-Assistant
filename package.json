@@ -1,0 +1,12 @@
+{
+  "name": "pulse-fitness-chat-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "vendor": "node scripts/vendor-frontend-deps.cjs"
+  },
+  "dependencies": {
+    "dompurify": "3.5.1",
+    "markdown-it": "15.0.3"
+  }
+}

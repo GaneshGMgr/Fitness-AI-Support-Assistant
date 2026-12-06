@@ -54,6 +54,34 @@ def test_membership_price_table_stays_in_one_evidence_chunk():
     assert "3,500" in pricing_chunk["text"]
 
 
+def test_nepali_membership_price_query_retrieves_table_and_branch_context():
+    retriever = LocalRetriever(ROOT / "kb")
+    query = (
+        "\u0925\u092e\u0947\u0932 \u0936\u093e\u0916\u093e\u092e\u093e "
+        "\u0967 \u092e\u0939\u093f\u0928\u093e\u0915\u094b, "
+        "\u096c \u092e\u0939\u093f\u0928\u093e\u0915\u094b \u0930 "
+        "\u0967\u0968 \u092e\u0939\u093f\u0928\u093e\u0915\u094b "
+        "\u0938\u0926\u0938\u094d\u092f\u0924\u093e "
+        "\u0936\u0941\u0932\u094d\u0915 \u0915\u0924\u093f \u091b?"
+    )
+
+    results = retriever.search(query, top_k=5)
+
+    assert any(
+        result["doc_id"] == "05-mulya-suchi-ne.md"
+        and "## \u092f\u094b\u091c\u0928\u093e \u0930 "
+        "\u0936\u0941\u0932\u094d\u0915" in result["text"]
+        for result in results
+    )
+    assert any(
+        result["doc_id"] == "05-mulya-suchi-ne.md"
+        and "\u0924\u0940\u0928\u0948 \u0936\u093e\u0916\u093e\u092e\u093e "
+        "\u092e\u0942\u0932\u094d\u092f \u090f\u0909\u091f\u0948 \u0939\u094b"
+        in result["text"]
+        for result in results
+    )
+
+
 @pytest.mark.parametrize(
     "query",
     [

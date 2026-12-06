@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#F7F7F5">
+    <meta
+      name="description"
+      content="Get help with Pulse Fitness Nepal memberships, branches, and classes."
+    >
+    <title>Pulse Fitness Nepal | Support</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/vendor/markdown-it.umd.min.js" defer></script>
+    <script src="/static/vendor/purify.min.js" defer></script>
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Pulse Fitness Nepal home">
+          <span class="brand-mark" aria-hidden="true">P</span>
+          <span class="brand-name">PULSE<span>FITNESS NEPAL</span></span>
+        </a>
+        <div class="topbar-right">
+          <span class="topbar-label">MEMBER SUPPORT</span>
+          <span class="online-status"><span></span> HERE TO HELP</span>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="chat-card" aria-labelledby="chat-title">
+          <header class="chat-header">
+            <div class="assistant-avatar" aria-hidden="true">
+              <span class="pulse-icon"></span>
+            </div>
+            <div class="assistant-heading">
+              <h1 id="chat-title">Pulse Support</h1>
+              <p>Fitness questions, answered.</p>
+            </div>
+          </header>
+
+          <div class="conversation" id="conversation" aria-live="polite">
+            <section class="welcome" id="welcome">
+              <div class="welcome-eyebrow"><span></span> YOUR FITNESS, OUR FOCUS</div>
+              <h2>Let's get you<br><em>moving.</em></h2>
+              <p>Ask us about memberships, classes, or your nearest club. We’re happy to help.</p>
+              <div class="prompt-label">NOT SURE WHERE TO START?</div>
+              <div class="quick-prompts">
+                <button class="prompt-chip" type="button" data-prompt="What membership plans do you offer?">
+                  Membership plans <span aria-hidden="true">↗</span>
+                </button>
+                <button class="prompt-chip" type="button" data-prompt="Where are your branches?">
+                  Find a branch <span aria-hidden="true">↗</span>
+                </button>
+                <button class="prompt-chip" type="button" data-prompt="Can I try a class for free?">
+                  Free trial <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+            </section>
+            <div class="message-list" id="message-list"></div>
+            <div class="typing-indicator" id="typing-indicator" role="status" aria-live="polite" aria-label="Pulse Support is responding" hidden>
+              <span></span><span></span><span></span>
+            </div>
+            <div class="error-notice" id="error-notice" role="alert" hidden>
+              <span class="error-symbol" aria-hidden="true">!</span>
+              <div>
+                <strong>We couldn’t send that just now.</strong>
+                <p id="error-message">Please try again.</p>
+                <button id="retry-button" type="button">Try again <span aria-hidden="true">↗</span></button>
+              </div>
+            </div>
+          </div>
+
+          <form class="composer" id="chat-form">
+            <label class="sr-only" for="message-input">Your message</label>
+            <input
+              id="message-input"
+              name="message"
+              type="text"
+              placeholder="Ask us anything..."
+              autocomplete="off"
+              maxlength="2000"
+              required
+            >
+            <button class="send-button" id="send-button" type="submit" aria-label="Send message">
+              <span class="send-label">SEND</span>
+              <span class="send-icon" aria-hidden="true">↗</span>
+            </button>
+          </form>
+          <p class="privacy-note"><span class="privacy-note-mark" aria-hidden="true"></span> Pulse Support can make mistakes. Please verify important details.</p>
+        </section>
+
+        <aside class="details-card" aria-labelledby="details-title">
+          <div class="details-heading">
+            <div>
+              <p class="section-kicker">YOUR VISIT</p>
+              <h2 id="details-title">A little about you</h2>
+            </div>
+          </div>
+          <p class="details-intro">Share details naturally in the chat and we’ll keep them here for this conversation.</p>
+
+          <div class="lead-fields" aria-live="polite">
+            <div class="lead-field">
+              <span class="field-icon" aria-hidden="true">01</span>
+              <div><span class="field-label">YOUR NAME</span><strong id="lead-name">Not shared yet</strong></div>
+            </div>
+            <div class="lead-field">
+              <span class="field-icon" aria-hidden="true">02</span>
+              <div><span class="field-label">PHONE NUMBER</span><strong id="lead-phone">Not shared yet</strong></div>
+            </div>
+            <div class="lead-field">
+              <span class="field-icon" aria-hidden="true">03</span>
+              <div><span class="field-label">PREFERRED BRANCH</span><strong id="lead-branch">Not selected yet</strong></div>
+            </div>
+          </div>
+
+          <div class="visit-note">
+            <span class="visit-note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="8.5"></circle>
+                <path d="M12 8v8M8 12h8"></path>
+              </svg>
+            </span>
+            <p><strong>First time with us?</strong><br>Tell us what you’re looking for and we’ll point you in the right direction.</p>
+          </div>
+          <div class="sidebar-footer">
+            <span>BUILT FOR YOUR NEXT REP</span>
+            <span class="footer-line"></span>
+          </div>
+        </aside>
+      </main>
+      <footer class="page-footer">
+        <span>© PULSE FITNESS NEPAL</span>
+        <span>STRONGER, TOGETHER.</span>
+      </footer>
+    </div>
+  </body>
+</html>

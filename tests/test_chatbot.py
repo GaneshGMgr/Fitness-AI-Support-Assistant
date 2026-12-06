@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -51,6 +52,14 @@ class FakeClient:
             Lead(name="Sabina Rai", phone="9841234567"),
         ),
         (
+            "My phone number is 9701234567.",
+            Lead(phone="9701234567"),
+        ),
+        (
+            "My phone number is 011234567.",
+            Lead(phone="011234567"),
+        ),
+        (
             "मेरो नाम सुमन थापा हो। मेरो नम्बर ९८४१२३४५६७ हो।",
             Lead(name="सुमन थापा", phone="9841234567"),
         ),
@@ -81,6 +90,7 @@ def test_extracts_explicit_customer_lead_fields(message, expected):
     "message",
     [
         "My number is 1234567890.",
+        "My phone number is 12345.",
         "Please call me at 9691234567.",
         "mero number 9801122334 ho.",
     ],
@@ -130,6 +140,52 @@ def test_preserves_previous_valid_values_when_new_message_has_no_valid_fields():
     assert lead == previous
 
 
+@pytest.mark.parametrize(
+    ("message", "previous_lead", "expected_status", "expected_phone"),
+    [
+        ("My phone number is 9701234567.", None, "valid", "9701234567"),
+        ("My phone number is 011234567.", None, "valid", "011234567"),
+        ("Tell me about membership plans.", None, "not_provided", None),
+        (
+            "My name is Alex Rai, my phone number is 12345, and I prefer Thamel branch.",
+            Lead(phone="9812345678"),
+            "invalid",
+            "9812345678",
+        ),
+        (
+            "My phone number is 123.",
+            Lead(phone="9812345678"),
+            "invalid",
+            "9812345678",
+        ),
+    ],
+)
+def test_generation_receives_phone_validation_status(
+    message, previous_lead, expected_status, expected_phone
+):
+    models = FakeModels()
+    chatbot = Chatbot(
+        retriever=LocalRetriever(ROOT / "kb"),
+        client=FakeClient(models),
+        api_key="test-key",
+    )
+
+    chatbot.process_message(message, existing_lead=previous_lead)
+
+    request = models.calls[0]
+    payload = json.loads(request["contents"])
+    instruction = " ".join(
+        request["config"]["system_instruction"].lower().split()
+    )
+
+    assert payload["phone_submission_status"] == expected_status
+    assert payload["existing_lead_information"]["phone"] == expected_phone
+    if expected_status == "invalid":
+        assert "explain that the submitted phone number is invalid" in instruction
+        assert "ask the customer to provide a valid phone number" in instruction
+        assert "do not claim the invalid number was received or captured" in instruction
+
+
 def test_does_not_extract_a_customer_phone_from_an_order_id():
     assert extract_lead_fields(
         "Order id 7781920334 - my membership is inactive."
@@ -160,6 +216,53 @@ def test_makes_one_grounded_generation_request_and_tracks_tokens():
     assert "Hi there" in request["contents"]
     assert "04-membership-pricing.md" in request["contents"]
     assert "only" in request["config"]["system_instruction"].lower()
+
+
+@pytest.mark.parametrize(
+    ("message", "closing_fact", "last_entry_rule", "universal_rule"),
+    [
+        (
+            "थमेल शाखा शनिबार कति बजे खुल्छ र अन्तिम प्रवेश कति बजे हो?",
+            "शनिबार: बिहान ६:०० बजेदेखि बेलुका ८:०० बजेसम्म",
+            "बन्द हुनुभन्दा ४५ मिनेट अगाडि अन्तिम प्रवेश",
+            "Last entry is 45 minutes before closing at every branch",
+        ),
+        (
+            "What time does Thamel open on Saturday and when is last entry?",
+            "Saturday: 06:00 - 20:00",
+            "Last entry is 45 minutes before closing at every branch",
+            "Last entry is 45 minutes before closing at every branch",
+        ),
+    ],
+)
+def test_generation_can_combine_retrieved_hours_and_last_entry_rule(
+    message, closing_fact, last_entry_rule, universal_rule
+):
+    models = FakeModels()
+    chatbot = Chatbot(
+        retriever=LocalRetriever(ROOT / "kb"),
+        client=FakeClient(models),
+        api_key="test-key",
+    )
+
+    chatbot.process_message(message)
+
+    request = models.calls[0]
+    payload = json.loads(request["contents"])
+    evidence_text = "\n".join(
+        item["text"] for item in payload["retrieved_kb_evidence"]
+    )
+    instruction = " ".join(
+        request["config"]["system_instruction"].lower().split()
+    )
+
+    assert closing_fact in evidence_text
+    assert last_entry_rule in evidence_text
+    assert universal_rule in evidence_text
+    assert "straightforward calculations" in instruction
+    assert "use only values explicitly stated in the evidence" in instruction
+    assert "any required fact or value is missing or ambiguous" in instruction
+    assert "say the information is unavailable and do not guess" in instruction
 
 
 def test_chatbot_waits_for_shared_rate_limiter_before_request(monkeypatch):

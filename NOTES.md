@@ -4,9 +4,9 @@
 
 The improved chatbot uses a lightweight, single-request architecture to keep provider usage within the assignment's limit.
 
-- **Lead extraction:** The system extracts customer names, checks phone numbers, and matches `preferred_branch` to one of the tenant's three allowed branches: Thamel, Baluwatar, and Jhamsikhel. It supports English, Romanized Nepali, Devanagari, mixed languages and scripts, and common phone-number formats.
+- **Lead extraction:** The system extracts customer names, validates phone numbers, and matches `preferred_branch` against the tenant's three allowed branches: Thamel, Baluwatar, and Jhamsikhel. It supports English, Romanized Nepali, Devanagari, mixed languages and scripts, and common phone-number formats.
 
-- **Retrieval:** The system searches the local knowledge base using BM25 and character-level TF-IDF. It combines their results using reciprocal-rank fusion (RRF) and keeps track of the source document and chunk IDs. It uses a tested threshold and an extra check for relevant results that receive low scores. If it cannot find enough relevant evidence, it can refuse to answer rather than provide unsupported information.
+- **Retrieval:** The system searches the local knowledge base using BM25 and character-level TF-IDF. It combines their results using reciprocal-rank fusion (RRF) and keeps track of the source document and chunk IDs. It uses a calibrated threshold and an additional check for promising results with low scores. If it cannot find enough relevant evidence, it can refuse to answer rather than provide unsupported information.
 
 - **Response generation:** The system uses one Gemini request to generate each response. It provides the retrieved knowledge-base information and conversation context to the model. The prompt tells the model to answer only from the provided information and to say when an answer is not available.
 
@@ -18,7 +18,6 @@ The original `baseline.py` was left unchanged. `baseline_gemini_adapter.py` adap
 
 Both systems were evaluated against the same 60 dataset messages. The saved end-to-end outputs were compared using `evaluate.py`.
 
-   
 | Metric | Baseline | Improved |
 | :--- | ---: | ---: |
 | Provider request attempts | 253 | 60 |
@@ -33,12 +32,11 @@ Both systems were evaluated against the same 60 dataset messages. The saved end-
 | Script match | 73.33% | 98.33% |
 | Evidence-token overlap | 0.477 | 0.627 |
 
-
 The improved system uses 76.3% fewer provider request attempts and satisfies the assignment's maximum of two attempts per inbound message. Its measured mean and P95 latency were also lower.
 
 The estimated cost was $0.0649 for the baseline and $0.0242 for the improved system, which is approximately 62.6% lower. The calculation uses rates of $0.30 per million input tokens and $2.50 per million output tokens. These are example rates for a paid plan, not actual charges from the free tier.
 
-The lead extraction scores are based on the corrected evaluation results. For message c035, the branch extracted from Devanagari text was corrected directly in the saved results. This was a local correction and did not require another Gemini request.
+The saved improved-system results include a manual correction to the extracted branch for message `c035`. The correction was made locally and did not require another Gemini request. Therefore, the reported lead-extraction scores include this correction and should not be interpreted as measurements from an entirely unmodified evaluation run.
 
 ## 3. Retrieval evaluation
 
@@ -51,7 +49,9 @@ The retrieval system was tested separately using the 60 labeled messages. The la
 
 Recall is calculated using the labeled source-document IDs, not individual facts. When the initial search scores are low, the system checks the top five RRF results for matches with important concepts in the question. This extra check helps find relevant documents, but it does not guarantee that the question can be answered from the knowledge base.
 
-These results are from the latest offline retrieval test. However, the saved comparison between the baseline and improved chatbot was run before the latest retrieval change. The full test with all 60 messages was not repeated with Gemini after this change.
+These results are from the latest offline retrieval test. However, the saved comparison between the baseline and improved chatbot was run before the latest retrieval change. The improved chatbot has not been rerun with Gemini across all 60 messages after this change. Therefore, the saved end-to-end comparison does not measure the latest retrieval implementation.
+
+The manual review also found two answerable questions, `c016` and `c039`, that the improved chatbot refused to answer because it did not retrieve the relevant information. The latest retrieval update successfully found the expected source documents for both questions in the offline retrieval test. However, we have not run the chatbot with Gemini again to check whether this improves the final answers.
 
 ## 4. Evaluation methodology and limitations
 
@@ -65,11 +65,23 @@ A manual review found some inconsistencies in the dataset:
 - `c041` has a reference price that does not match the Plus plan price in the knowledge base.
 - `c059` has a reference answer saying that all five Dashain days are closed, while the knowledge base says that only the first day is closed.
 
-The manual review also found two answerable questions, `c016` and `c039`, that the improved chatbot refused to answer because it did not retrieve the relevant information. The latest retrieval update was tested separately and successfully found the expected source documents for both questions. However, we have not run the chatbot with Gemini again to check whether this improves the final answers.
-
 The retrieval threshold and fallback were tested using the supplied small labeled dataset, not a separate set of test data. Therefore, these results show how the system performed on this take-home dataset and should not be treated as a guarantee of production performance.
 
-## 5. Reproduction
+The approach can fail when a customer uses wording or concepts that do not match the knowledge-base chunks, even when the answer exists in the knowledge base. It can also retrieve relevant documents without finding enough information to answer every part of a question. The current lexical groundedness metric cannot reliably detect these cases.
+
+The evaluation workflow still requires separate commands for the baseline run, improved chatbot run, and offline comparison. A single command to orchestrate the complete evaluation was not implemented within the available time.
+
+## 5. What I would improve with another week
+
+With another week, I would:
+
+- Build a single evaluation command that runs both systems and produces the comparison report.
+- Validate retrieval changes using a separate test set rather than tuning and evaluating on the same small dataset.
+- Rerun the improved chatbot after retrieval updates to measure their effect on final answers.
+- Improve groundedness evaluation beyond lexical overlap so it can better detect unsupported claims and incomplete answers.
+- Test more variations of Romanized Nepali, Devanagari, and mixed-language customer messages.
+
+## 6. Reproduction
 
 Run the test suite:
 
