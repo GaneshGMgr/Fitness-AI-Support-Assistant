@@ -164,36 +164,63 @@ Run the tests:
 uv run python -m pytest
 ```
 
-## Baseline and improved chatbot evaluation
+## Baseline and Improved Chatbot Evaluation
 
-There is no single command that runs both chatbot evaluations and compares their results. The current workflow uses two provider-backed batch runs followed by the offline comparison; this does not meet the take-home's one-command evaluation-harness requirement. `retrieval_eval.py` runs retrieval evaluation only.
+A unified one-command evaluation runner was not implemented within the available development time. I prioritised the chatbot implementation, local retrieval, lead extraction, and separate baseline-versus-improved evaluations. With more time, I would combine the existing scripts into a single command to make the complete evaluation workflow easier to reproduce.
 
-The committed chatbot comparison predates the latest retrieval change and has not been rerun with Gemini since that change. Its results do not measure the latest retrieval code.
+The current workflow uses two provider-backed batch runs followed by an offline comparison. This does not fully meet the take-home's one-command evaluation-harness requirement. `retrieval_eval.py` runs retrieval evaluation independently without making Gemini API calls.
 
-Committed evaluation inputs:
+**Evaluation limitation:** The committed chatbot comparison predates the latest retrieval changes. The improved chatbot has not been rerun with Gemini since those changes, so the committed results do not measure the latest retrieval implementation.
 
-- `results/baseline_gemini_eval.jsonl`
-- `results/chatbot_gemini_eval.jsonl`
-- `results/evaluation_report_reproduced.json` (saved comparison report)
+### Committed evaluation outputs
 
-To run fresh evaluations, use new output filenames because the runners do not overwrite existing files:
+- `results/baseline_gemini_eval.jsonl` — saved baseline chatbot responses
+- `results/chatbot_gemini_eval.jsonl` — saved improved chatbot responses
+- `results/evaluation_report_reproduced.json` — saved baseline-versus-improved comparison report
+
+### Reproduce the committed comparison (offline)
+
+The following command compares the existing saved outputs without making Gemini API requests:
+
+```powershell
+uv run python evaluate.py `
+  --dataset conversations.jsonl `
+  --baseline-results results/baseline_gemini_eval.jsonl `
+  --improved-results results/chatbot_gemini_eval.jsonl `
+  --out results/evaluation_report_offline.json `
+  --input-usd-per-million 0.30 `
+  --output-usd-per-million 2.50
+```
+
+The report is written to `results/evaluation_report_offline.json`, so the existing committed report is not overwritten. The cost calculation uses the specified example API pricing rates.
+
+### Run fresh chatbot evaluations (Gemini API required)
+
+To generate new baseline and improved chatbot outputs, run:
 
 ```powershell
 uv run python baseline_gemini_adapter.py --out results/baseline_gemini_rerun.jsonl
-uv run python chatbot_eval_runner.py --out results/chatbot_gemini_rerun.jsonl
 ```
 
-Both batch commands require Gemini API access and use the same evaluation dataset.
+```powershell
+uv run python chatbot_eval_runner.py --dataset conversations.jsonl --out results/chatbot_gemini_rerun.jsonl
+```
 
-Compare the currently committed outputs offline:
+Both commands require Gemini API access and use the same evaluation dataset.
+
+After both runs finish, compare the newly generated outputs:
+
 ```powershell
 uv run python evaluate.py `
-  --baseline-results results/baseline_gemini_eval.jsonl `
-  --improved-results results/chatbot_gemini_eval.jsonl `
-  --out results/evaluation_report_offline.json
+  --dataset conversations.jsonl `
+  --baseline-results results/baseline_gemini_rerun.jsonl `
+  --improved-results results/chatbot_gemini_rerun.jsonl `
+  --out results/evaluation_report_rerun.json `
+  --input-usd-per-million 0.30 `
+  --output-usd-per-million 2.50
 ```
 
-This command does not make Gemini requests and writes to a new report path rather than overwriting the committed report. To compare fresh runs, pass their output paths to `evaluate.py` and choose another unused report filename.
+Use new output filenames for each rerun because the evaluation scripts do not overwrite existing files.
 
 ### Smoke testing and resuming runs
 
